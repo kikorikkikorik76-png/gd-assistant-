@@ -1,0 +1,32 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"android": "2.2091"
+	},
+	"id": "kikorik.gd-assistant",
+	"name": "GD Assistant",
+	"version": "v1.0.0",
+	"developer": "kikorik",
+	"description": "AI assistant inside the level editor: builds, decorates, adds triggers and turns photos into objects",
+	"resources": {
+		"sprites": ["resources/icon.png"]
+	},
+	"settings": {
+		"pixel-object": {
+			"type": "int",
+			"name": "Pixel object ID",
+			"description": "Solid square object used for photos, lines and fills",
+			"default": 211,
+			"min": 1,
+			"max": 5000
+		},
+		"build-speed": {
+			"type": "int",
+			"name": "Build speed",
+			"description": "Objects placed per tick while the AI is building",
+			"default": 8,
+			"min": 1,
+			"max": 200
+		}
+	}
+}
