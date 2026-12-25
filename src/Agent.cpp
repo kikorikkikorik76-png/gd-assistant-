@@ -2,6 +2,7 @@
 #include "Prompt.hpp"
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/utils/base64.hpp>
+#include <cocos2d.h>
 #include <Geode/utils/file.hpp>
 #include <algorithm>
 
@@ -12,7 +13,53 @@
 
 using namespace geode::prelude;
 
-constexpr int MAX_STEPS = 6;
+constexpr int MAX_STEPS = 8;
+
+namespace {
+    std::string toJpeg(std::uint8_t const* rgb, int w, int h) {
+        std::vector<std::uint8_t> jpeg;
+        stbi_write_jpg_to_func([](void* ctx, void* d, int size) {
+            auto out = static_cast<std::vector<std::uint8_t>*>(ctx);
+            auto p = static_cast<std::uint8_t*>(d);
+            out->insert(out->end(), p, p + size);
+        }, &jpeg, w, h, 3, rgb, 85);
+        return base64::encode(std::span<std::uint8_t const>(jpeg), base64::Base64Variant::Normal);
+    }
+}
+
+// Снимок уровня без интерфейса редактора, чтобы модель видела результат
+std::string Agent::screenshot() {
+    if (!ai::current().vision) return "";
+    auto win = CCDirector::get()->getWinSize();
+    auto target = CCRenderTexture::create(static_cast<int>(win.width), static_cast<int>(win.height));
+    if (!target) return "";
+    auto ui = m_editor->m_editorUI;
+    bool visible = ui->isVisible();
+    ui->setVisible(false);
+    target->beginWithClear(0, 0, 0, 1);
+    m_editor->visit();
+    target->end();
+    ui->setVisible(visible);
+
+    auto image = target->newCCImage(true);
+    if (!image) return "";
+    int w = image->getWidth(), h = image->getHeight();
+    auto data = image->getData();
+    std::string out;
+    if (data && w > 0 && h > 0) {
+        int tw = std::min(w, 768), th = std::max(1, h * tw / w);
+        std::vector<std::uint8_t> rgb(size_t(tw) * th * 3);
+        for (int y = 0; y < th; y++) {
+            for (int x = 0; x < tw; x++) {
+                auto src = data + (size_t(y * h / th) * w + x * w / tw) * 4;
+                std::copy(src, src + 3, rgb.begin() + (size_t(y) * tw + x) * 3);
+            }
+        }
+        out = toJpeg(rgb.data(), tw, th);
+    }
+    image->release();
+    return out;
+}
 
 Agent* Agent::create(LevelEditorLayer* editor) {
     auto node = new Agent();
@@ -81,7 +128,12 @@ void Agent::ask(std::string const& prompt) {
     }
     text += fmt::format("\nЦентр экрана: x={:.1f} y={:.1f}", center.x / 30.0, (center.y - 90) / 30.0);
     text += "\n\n=== УРОВЕНЬ ===\n" + state();
-    m_messages.push_back({ true, text, m_images });
+    auto images = m_images;
+    if (auto shot = screenshot(); !shot.empty()) {
+        text += "\nПоследняя картинка это снимок экрана редактора сейчас.";
+        images.push_back(shot);
+    }
+    m_messages.push_back({ true, text, images });
 
     note("Ты: " + prompt);
     m_world.beginTurn();
@@ -169,7 +221,16 @@ void Agent::update(float dt) {
             auto at = m.text.find("\n\n=== УРОВЕНЬ ===");
             if (at != std::string::npos) m.text.erase(at);
         }
-        m_messages.push_back({ true, text, {} });
+        std::vector<std::string> images;
+        if (auto shot = screenshot(); !shot.empty()) {
+            // прошлые снимки убираем, оставляя фото игрока
+            for (auto& m : m_messages)
+                if (m.images.size() > m_images.size()) m.images.resize(m_images.size());
+                else if (m.images.size() == 1 && m_images.empty()) m.images.clear();
+            images.push_back(shot);
+            text += "\nНа картинке снимок результата: сравни с запросом и исправь, что выглядит плохо.";
+        }
+        m_messages.push_back({ true, text, images });
         send();
     }
 }
@@ -222,19 +283,12 @@ bool Agent::loadPhoto(asp::fs::Path const& path) {
     }
     stbi_image_free(pixels);
 
-    std::vector<std::uint8_t> jpeg;
-    stbi_write_jpg_to_func([](void* ctx, void* d, int size) {
-        auto out = static_cast<std::vector<std::uint8_t>*>(ctx);
-        auto p = static_cast<std::uint8_t*>(d);
-        out->insert(out->end(), p, p + size);
-    }, &jpeg, photo.w, photo.h, 3, rgb.data(), 85);
-
     if (m_photos.size() >= 4) {
         m_photos.erase(m_photos.begin());
         m_images.erase(m_images.begin());
     }
     m_photos.push_back(std::move(photo));
-    m_images.push_back(base64::encode(std::span<std::uint8_t const>(jpeg), base64::Base64Variant::Normal));
+    m_images.push_back(toJpeg(rgb.data(), m_photos.back().w, m_photos.back().h));
     return true;
 }
 

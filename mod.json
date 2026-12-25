@@ -5,7 +5,7 @@
 	},
 	"id": "kikorik.gd-assistant",
 	"name": "GD Assistant",
-	"version": "v1.0.0",
+	"version": "v1.1.0",
 	"developer": "kikorik",
 	"description": "AI assistant inside the level editor: builds, decorates, adds triggers and turns photos into objects",
 	"resources": {

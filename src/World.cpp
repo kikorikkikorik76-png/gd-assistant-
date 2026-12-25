@@ -1,5 +1,6 @@
 #include "World.hpp"
 #include "Pixel.hpp"
+#include "Poly.hpp"
 #include <Geode/binding/ColorAction.hpp>
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/GJEffectManager.hpp>
@@ -134,14 +135,16 @@ void World::setColor(int channel, ccColor3B color, bool blending, float opacity)
     action->m_copyID = 0;
 }
 
-int World::channelFor(std::string const& hex) {
+int World::channelFor(std::string const& hex, float opacity, bool blending) {
     ccColor3B color;
     if (!parseHex(hex, color)) return 0;
-    int rgb = (color.r << 16) | (color.g << 8) | color.b;
+    std::uint64_t rgb = (color.r << 16) | (color.g << 8) | color.b;
+    rgb |= std::uint64_t(std::lround(opacity * 100)) << 24;
+    rgb |= std::uint64_t(blending) << 32;
     auto manager = m_editor->m_levelSettings->m_effectManager;
     if (auto found = m_allocated.find(rgb); found != m_allocated.end()) {
         auto action = manager->getColorAction(found->second);
-        if (action && action->m_fromColor == color) return found->second;
+        if (action && action->m_fromColor == color && action->m_blending == blending) return found->second;
     }
     std::set<int> used = m_taken;
     for (auto obj : CCArrayExt<GameObject*>(m_editor->m_objects)) {
@@ -155,7 +158,7 @@ int World::channelFor(std::string const& hex) {
         if (action && action->m_fromColor != ccc3(255, 255, 255)) continue;
         m_taken.insert(id);
         m_allocated[rgb] = id;
-        setColor(id, color, false, 1.f);
+        setColor(id, color, blending, opacity);
         return id;
     }
     return 0;
@@ -204,26 +207,47 @@ std::vector<GameObject*> World::targets(matjson::Value const& a) {
     return out;
 }
 
-// Растянутый сплошной квадрат. Все размеры в блоках
-void World::addBox(double cx, double cy, double w, double h, double rotation, int channel, matjson::Value const& a, int z) {
+// Растянутый объект-фигура. cx, cy, w, h в блоках
+void World::addShape(int id, double cx, double cy, double w, double h, double rotation, bool flipX, bool flipY,
+                     int channel, matjson::Value const& a, int z) {
     if (m_queue.size() >= MAX_QUEUE || w <= 0 || h <= 0) return;
-    static double size = 0;
-    static int sizeFor = 0;
-    if (sizeFor != pixelObject()) { sizeFor = pixelObject(); size = pixelSize(); }
+    auto probe = GameObject::createWithKey(id);
+    if (!probe) return;
+    auto size = probe->getContentSize();
+    if (size.width < 1 || size.height < 1) size = { 30, 30 };
     Keys k;
-    k[1] = std::to_string(sizeFor);
+    k[1] = std::to_string(id);
     k[2] = fmtNum(cx * CELL);
     k[3] = fmtNum(cy * CELL);
+    if (flipX) k[4] = "1";
+    if (flipY) k[5] = "1";
     if (rotation != 0) k[6] = fmtNum(rotation);
-    k[128] = fmtNum(w * CELL / size);
-    k[129] = fmtNum(h * CELL / size);
+    k[128] = fmtNum(w * CELL / size.width);
+    k[129] = fmtNum(h * CELL / size.height);
     k[24] = "-1";
     k[25] = std::to_string(z);
-    if (channel) k[21] = std::to_string(channel);
     if (!flag(a, "solid")) k[121] = "1";
     style(k, a);
     if (channel) k[21] = std::to_string(channel);
     m_queue.push_back({ join(k), nullptr });
+}
+
+void World::addBox(double cx, double cy, double w, double h, double rotation, int channel, matjson::Value const& a, int z) {
+    addShape(pixelObject(), cx, cy, w, h, rotation, false, false, channel, a, z);
+}
+
+bool World::knownObject(int id) const {
+    // проверенные объекты; триггеры и текст сюда не входят
+    static std::set<int> const safe = {
+        1, 2, 3, 4, 6, 7, 8, 39, 103, 1705, 1706, 1707, 36, 141, 84, 1022, 1333, 1330, 35, 140, 67, 1332,
+        10, 11, 12, 13, 45, 46, 47, 99, 101, 111, 200, 201, 202, 203, 286, 287, 660, 745, 1331, 1334, 1933,
+        207, 211, 236, 259, 266, 467, 503, 693, 694, 917, 1011, 1013, 1753, 1764, 3621,
+    };
+    if (safe.count(id)) return true;
+    // остальное разрешаем, только если автор уже использует это в уровне
+    for (auto obj : CCArrayExt<GameObject*>(m_editor->m_objects))
+        if (obj->m_objectID == id && obj->m_objectType != GameObjectType::Modifier) return true;
+    return false;
 }
 
 std::string World::addImage(matjson::Value const& a, std::vector<Photo> const& photos) {
@@ -348,9 +372,10 @@ std::string World::apply(matjson::Value const& a, std::vector<Photo> const& phot
 
     if (type == "add") {
         if (!a.contains("objects") || !a["objects"].isArray()) return "add без objects";
+        std::string skipped;
         for (auto const& o : a["objects"]) {
             int id = whole(o, "id", 0);
-            if (id < 1 || id > 5000) continue;
+            if (!knownObject(id)) { skipped += std::to_string(id) + " "; continue; }
             int count = std::clamp(whole(o, "count", 1), 1, 500);
             int channel = o.contains("color") ? channelFor(text(o, "color")) : 0;
             for (int i = 0; i < count && m_queue.size() < MAX_QUEUE; i++) {
@@ -365,6 +390,68 @@ std::string World::apply(matjson::Value const& a, std::vector<Photo> const& phot
                 if (flag(o, "no_touch")) k[121] = "1";
                 style(k, o);
                 if (channel) k[21] = std::to_string(channel);
+                m_queue.push_back({ join(k), nullptr });
+            }
+        }
+        if (!skipped.empty()) return "эти id не разрешены (триггеры, текст или неизвестные): " + skipped;
+    }
+    else if (type == "shapes") {
+        if (!a.contains("items") || !a["items"].isArray()) return "shapes без items";
+        for (auto const& o : a["items"]) {
+            auto kind = text(o, "kind", "rect");
+            int id = kind == "triangle" ? 693 : kind == "circle" ? 3621 : kind == "ring" ? 236
+                : kind == "gradient" ? 1011 : kind == "glow" ? 1013 : pixelObject();
+            double x = number(o, "x", 0), y = number(o, "y", 0), w = number(o, "w", 1), h = number(o, "h", 1);
+            int channel = channelFor(text(o, "color", "#ffffff"),
+                static_cast<float>(std::clamp(number(o, "opacity", 1), 0.0, 1.0)), flag(o, "blending"));
+            addShape(id, x + w / 2, y + h / 2, w, h, number(o, "rot", 0), flag(o, "flip_x"), flag(o, "flip_y"),
+                     channel, o, whole(o, "z", 0));
+        }
+    }
+    else if (type == "poly") {
+        if (!a.contains("items") || !a["items"].isArray()) return "poly без items";
+        for (auto const& o : a["items"]) {
+            if (!o.contains("points") || !o["points"].isArray()) continue;
+            std::vector<poly::Point> points;
+            for (auto const& p : o["points"])
+                if (p.isArray() && p.size() == 2)
+                    points.push_back({ std::clamp(p[0].asDouble().unwrapOr(0), -100000.0, 100000.0),
+                                       std::clamp(p[1].asDouble().unwrapOr(0), -1000.0, 3000.0) });
+            int channel = channelFor(text(o, "color", "#ffffff"),
+                static_cast<float>(std::clamp(number(o, "opacity", 1), 0.0, 1.0)), flag(o, "blending"));
+            for (auto const& q : poly::fill(points)) {
+                addShape(q.triangle ? 693 : pixelObject(), q.x + q.w / 2, q.y + q.h / 2, q.w + 0.01, q.h + 0.01, 0,
+                         q.flipX, q.flipY, channel, o, whole(o, "z", 0));
+            }
+        }
+    }
+    else if (type == "copy") {
+        auto list = targets(a);
+        if (list.empty()) return "copy: объекты не найдены";
+        int count = std::clamp(whole(a, "count", 1), 1, 100);
+        double dx = number(a, "dx", 0), dy = number(a, "dy", 0);
+        bool mirror = flag(a, "mirror_x");
+        double left = 1e9, right = -1e9;
+        for (auto obj : list) {
+            left = std::min<double>(left, obj->getPositionX());
+            right = std::max<double>(right, obj->getPositionX());
+        }
+        for (int i = 1; i <= count; i++) {
+            for (auto obj : list) {
+                if (m_queue.size() >= MAX_QUEUE) break;
+                auto k = parse(obj->getSaveString(m_editor));
+                auto at = [&](int key) {
+                    auto it = k.find(key);
+                    return it == k.end() ? 0.0 : utils::numFromString<double>(it->second).unwrapOr(0.0);
+                };
+                double x = at(2);
+                if (mirror && i % 2 == 1) {
+                    x = left + right - x;
+                    if (at(4) != 0) k.erase(4); else k[4] = "1";
+                    if (k.count(6)) k[6] = fmtNum(-at(6));
+                }
+                k[2] = fmtNum(x + i * dx * CELL);
+                k[3] = fmtNum(at(3) + i * dy * CELL);
                 m_queue.push_back({ join(k), nullptr });
             }
         }
@@ -550,7 +637,15 @@ std::string World::describe(double viewFrom, double viewTo) {
         char const* kind = obj->m_objectType == GameObjectType::Solid ? "s"
             : obj->m_objectType == GameObjectType::Hazard ? "h"
             : isDecoType(obj) ? "d" : "o";
-        auto line = fmt::format("{} {} {} {} {}\n", obj->m_uniqueID, obj->m_objectID, fmtNum(x), fmtNum(y), kind);
+        auto line = fmt::format("{} {} {} {} {}", obj->m_uniqueID, obj->m_objectID, fmtNum(x), fmtNum(y), kind);
+        auto keys = parse(obj->getSaveString(m_editor));
+        static std::pair<int, char const*> const extra[] = {
+            { 6, "rot" }, { 4, "fx" }, { 5, "fy" }, { 32, "scale" }, { 128, "sx" }, { 129, "sy" },
+            { 21, "ch" }, { 25, "z" }, { 57, "g" },
+        };
+        for (auto [key, name] : extra)
+            if (auto it = keys.find(key); it != keys.end()) line += fmt::format(" {}={}", name, it->second);
+        line += '\n';
         if (isPicked) { if (selected.size() < 6000) selected += line; }
         else { view += line; listed++; }
     }
@@ -562,7 +657,38 @@ std::string World::describe(double viewFrom, double viewTo) {
     for (int g : groups) out += fmt::format("{} ", g);
     out += "\nЗанятые цветовые каналы: ";
     for (int c : channels) out += fmt::format("{} ", c);
-    out += "\nФормат объектов: uid id x y вид(s=блок h=опасность d=декор o=прочее)\n";
+    out += "\nЦвета: ";
+    auto manager = m_editor->m_levelSettings->m_effectManager;
+    channels.insert({ 1000, 1001 });
+    for (int c : channels)
+        if (auto action = manager->getColorAction(c))
+            out += fmt::format("{}=#{:02x}{:02x}{:02x} ", c, action->m_fromColor.r, action->m_fromColor.g, action->m_fromColor.b);
+
+    // схема участка, чтобы модель видела форму постройки
+    std::map<std::pair<int, int>, char> cells;
+    int low = 1000000, high = -1000000, start = 1000000, end = -1000000;
+    for (auto obj : CCArrayExt<GameObject*>(m_editor->m_objects)) {
+        bool solid = obj->m_objectType == GameObjectType::Solid, hazard = obj->m_objectType == GameObjectType::Hazard;
+        if (!solid && !hazard) continue;
+        int x = static_cast<int>(std::floor(obj->getPositionX() / CELL));
+        int y = static_cast<int>(std::floor((obj->getPositionY() - 90) / CELL));
+        if (x < viewFrom || x > viewTo || x > viewFrom + 90 || y < 0 || y > 40) continue;
+        cells[{ x, y }] = picked.count(obj) ? (solid ? 'S' : 'H') : (solid ? '#' : '^');
+        start = std::min(start, x); end = std::max(end, x);
+        low = std::min(low, y); high = std::max(high, y);
+    }
+    if (!cells.empty()) {
+        out += fmt::format("\nСхема (# блок, ^ опасность, S/H выделенные), столбцы x={}..{}:\n", start, end);
+        for (int y = high; y >= low; y--) {
+            out += fmt::format("y={:<3}", y);
+            for (int x = start; x <= end; x++) {
+                auto it = cells.find({ x, y });
+                out += it == cells.end() ? '.' : it->second;
+            }
+            out += '\n';
+        }
+    }
+    out += "\nФормат объектов: uid id x y вид(s=блок h=опасность d=декор o=прочее) свойства\n";
     out += "ВЫДЕЛЕНО игроком:\n" + (selected.empty() ? "ничего\n" : selected);
     out += fmt::format("Видимый участок x={}..{}:\n", fmtNum(viewFrom), fmtNum(viewTo)) + view;
     if (listed >= 700) out += "(список обрезан, запроси участок поуже через view)\n";

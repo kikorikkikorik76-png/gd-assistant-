@@ -46,4 +46,5 @@ private:
     void setStatus(std::string const& status);
     bool loadPhoto(asp::fs::Path const& path);
     std::string state();
+    std::string screenshot();
 };

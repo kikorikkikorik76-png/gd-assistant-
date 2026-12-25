@@ -28,6 +28,7 @@ public:
     void clearQueue() { m_queue.clear(); }
     bool undo();
     std::string describe(double viewFrom, double viewTo);
+    bool knownObject(int id) const;
 
 private:
     struct Op {
@@ -48,14 +49,16 @@ private:
     LevelEditorLayer* m_editor = nullptr;
     std::deque<Op> m_queue;
     std::vector<Turn> m_history;
-    std::map<int, int> m_allocated;        // rgb -> канал
+    std::map<std::uint64_t, int> m_allocated; // цвет+прозрачность -> канал
     std::set<int> m_taken;
 
     void setColor(int channel, cocos2d::ccColor3B color, bool blending, float opacity);
-    int channelFor(std::string const& hex);
+    int channelFor(std::string const& hex, float opacity = 1.f, bool blending = false);
     std::vector<GameObject*> targets(matjson::Value const& action);
     void refreshColors();
     std::string addImage(matjson::Value const& action, std::vector<Photo> const& photos);
     void addBox(double cx, double cy, double w, double h, double rotation, int channel, matjson::Value const& a, int z);
     void decorate(matjson::Value const& action);
+    void addShape(int id, double cx, double cy, double w, double h, double rotation, bool flipX, bool flipY,
+                  int channel, matjson::Value const& a, int z);
 };
