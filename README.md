@@ -3,7 +3,7 @@
 Geode-мод для Geometry Dash 2.2091 (Android): ИИ-ассистент в редакторе.
 
 ## Где взять .geode
-Вкладка **Actions** → последняя сборка **Build Geode Mod** → артефакт **Build Output** → распаковать zip → файл `.geode` положить в папку модов Geode.
+[Releases](https://github.com/kikorikkikorik76-png/gd-assistant-/releases/latest) → скачать файл `.geode` → положить в папку модов Geode.
 
 ## Что умеет
 - строит, удаляет, красит и двигает объекты, ставит триггеры и группы;
