@@ -214,7 +214,7 @@ void World::addShape(int id, double cx, double cy, double w, double h, double ro
     auto probe = GameObject::createWithKey(id);
     if (!probe) return;
     auto size = probe->getContentSize();
-    if (size.width < 1 || size.height < 1) size = { 30, 30 };
+    if (size.width < 1 || size.height < 1) size = CCSize(30.f, 30.f);
     Keys k;
     k[1] = std::to_string(id);
     k[2] = fmtNum(cx * CELL);
