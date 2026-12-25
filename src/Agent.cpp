@@ -196,7 +196,7 @@ void Agent::clearPhotos() {
     m_version++;
 }
 
-bool Agent::loadPhoto(std::filesystem::path const& path) {
+bool Agent::loadPhoto(asp::fs::Path const& path) {
     auto data = file::readBinary(path);
     if (!data) return false;
     auto bytes = data.unwrap();

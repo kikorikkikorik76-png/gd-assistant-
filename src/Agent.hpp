@@ -44,6 +44,6 @@ private:
     void receive(geode::utils::web::WebResponse const& response);
     void note(std::string const& line);
     void setStatus(std::string const& status);
-    bool loadPhoto(std::filesystem::path const& path);
+    bool loadPhoto(asp::fs::Path const& path);
     std::string state();
 };
